@@ -454,76 +454,90 @@ STUDENT'S QUESTION:
 
 TEACHER'S EXPLANATION:"""
 
-        # Build ordered list of models to try, primary first then safe fallbacks
-        candidate_models = [self.llm_model, "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash"]
+        # Build ordered list of models to try, primary first then active fallbacks
+        candidate_models = [
+            self.llm_model,
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-3.1-flash-lite",
+            "gemini-3.6-flash",
+            "gemini-3.7-flash",
+            "gemini-3.8-flash",
+        ]
         # Remove duplicates preserving order
         models_to_try = list(dict.fromkeys(candidate_models))
         last_error = ""
 
-        for model_name in models_to_try:
-            try:
-                if GENAI_AVAILABLE is True:
-                    from google.genai import types
-                    client = genai.Client(api_key=key_to_use)
-                    contents_payload = []
-                    if images:
-                        for img in images:
-                            if isinstance(img, dict) and "data" in img:
-                                m_type = img.get("mime_type") or "image/jpeg"
-                                contents_payload.append(types.Part.from_bytes(data=img["data"], mime_type=m_type))
-                    contents_payload.append(prompt)
+        for model_idx, model_name in enumerate(models_to_try):
+            max_attempts = 2 if model_idx == 0 else 1
+            for attempt in range(max_attempts):
+                try:
+                    if GENAI_AVAILABLE is True:
+                        from google.genai import types
+                        client = genai.Client(api_key=key_to_use)
+                        contents_payload = []
+                        if images:
+                            for img in images:
+                                if isinstance(img, dict) and "data" in img:
+                                    m_type = img.get("mime_type") or "image/jpeg"
+                                    contents_payload.append(types.Part.from_bytes(data=img["data"], mime_type=m_type))
+                        contents_payload.append(prompt)
 
-                    response = client.models.generate_content(
-                        model=model_name,
-                        contents=contents_payload
+                        response = client.models.generate_content(
+                            model=model_name,
+                            contents=contents_payload
+                        )
+                        return {
+                            "success": True,
+                            "prompt": prompt,
+                            "context_used": context_text,
+                            "answer": response.text,
+                            "model": model_name
+                        }
+                    elif GENAI_AVAILABLE == "legacy":
+                        import google.generativeai as genai_legacy
+                        genai_legacy.configure(api_key=key_to_use)
+                        model_obj = genai_legacy.GenerativeModel(model_name)
+                        contents_payload = []
+                        if images:
+                            for img in images:
+                                if isinstance(img, dict) and "data" in img:
+                                    contents_payload.append({"mime_type": img.get("mime_type") or "image/jpeg", "data": img["data"]})
+                        contents_payload.append(prompt)
+
+                        resp = model_obj.generate_content(contents_payload)
+                        return {
+                            "success": True,
+                            "prompt": prompt,
+                            "context_used": context_text,
+                            "answer": resp.text,
+                            "model": model_name
+                        }
+                except Exception as e:
+                    err_msg = str(e)
+                    last_error = err_msg
+                    err_lower = err_msg.lower()
+                    # Only bail on genuine authentication failures (401 / API key invalid).
+                    # Do NOT bail on 404 model-not-found, 429 rate-limit, 503 unavailable, or general
+                    # server errors – retry briefly on primary or fall through to the next candidate model.
+                    is_auth_failure = (
+                        ("api key not valid" in err_lower or "invalid api key" in err_lower)
+                        or ("status 401" in err_lower or "code 401" in err_lower or "unauthenticated" in err_lower)
+                        or ("permission_denied" in err_lower and "api_key" in err_lower)
                     )
-                    return {
-                        "success": True,
-                        "prompt": prompt,
-                        "context_used": context_text,
-                        "answer": response.text,
-                        "model": model_name
-                    }
-                elif GENAI_AVAILABLE == "legacy":
-                    import google.generativeai as genai_legacy
-                    genai_legacy.configure(api_key=key_to_use)
-                    model_obj = genai_legacy.GenerativeModel(model_name)
-                    contents_payload = []
-                    if images:
-                        for img in images:
-                            if isinstance(img, dict) and "data" in img:
-                                contents_payload.append({"mime_type": img.get("mime_type") or "image/jpeg", "data": img["data"]})
-                    contents_payload.append(prompt)
-
-                    resp = model_obj.generate_content(contents_payload)
-                    return {
-                        "success": True,
-                        "prompt": prompt,
-                        "context_used": context_text,
-                        "answer": resp.text,
-                        "model": model_name
-                    }
-            except Exception as e:
-                err_msg = str(e)
-                last_error = err_msg
-                err_lower = err_msg.lower()
-                # Only bail on genuine authentication failures (401 / API key invalid).
-                # Do NOT bail on 404 model-not-found, 429 rate-limit, or general
-                # server errors – those should fall through to the next candidate model.
-                is_auth_failure = (
-                    ("api key not valid" in err_lower or "invalid api key" in err_lower)
-                    or ("status 401" in err_lower or "code 401" in err_lower or "unauthenticated" in err_lower)
-                    or ("permission_denied" in err_lower and "api_key" in err_lower)
-                )
-                if is_auth_failure:
-                    return {
-                        "success": False,
-                        "error_code": "auth_failed",
-                        "error": "Gemini API authentication failed. Please contact the administrator.",
-                        "prompt": prompt
-                    }
-                # 404 / model not found → try next candidate
-                continue
+                    if is_auth_failure:
+                        return {
+                            "success": False,
+                            "error_code": "auth_failed",
+                            "error": "Gemini API authentication failed. Please contact the administrator.",
+                            "prompt": prompt
+                        }
+                    is_transient = ("503" in err_lower or "unavailable" in err_lower or "429" in err_lower or "high demand" in err_lower)
+                    if is_transient and attempt + 1 < max_attempts:
+                        time.sleep(1.5)
+                        continue
+                    # Move to next candidate model
+                    break
 
         return {
             "success": False,

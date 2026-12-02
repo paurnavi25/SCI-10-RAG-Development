@@ -57,11 +57,11 @@ export const api = {
   },
 
   // Retrieval
-  retrieve:     (body)    => request('POST', '/api/retrieve', body),
+  retrieve:     (body)    => request('POST', '/api/retrieve', body, false, 180000),
 
   // Chat
-  chat:         (body)    => request('POST', '/api/chat', body),
-  chatImage:    (formData)=> request('POST', '/api/chat-image', formData, true),
+  chat:         (body)    => request('POST', '/api/chat', body, false, 180000),
+  chatImage:    (formData)=> request('POST', '/api/chat-image', formData, true, 180000),
 
   // Logs
   logs:         ()        => request('GET',  '/api/logs'),
@@ -75,8 +75,8 @@ export const api = {
     if (params.limit)   q.set('limit',   params.limit);
     if (params.offset != null) q.set('offset', params.offset);
     if (params.ensure_vectors !== undefined) q.set('ensure_vectors', params.ensure_vectors);
-    return request('GET', `/api/pipeline/chunks?${q}`);
+    return request('GET', `/api/pipeline/chunks?${q}`, null, false, 180000);
   },
-  pipelineTrace: (body) => request('POST', '/api/pipeline/trace', body, false, 60000),
+  pipelineTrace: (body) => request('POST', '/api/pipeline/trace', body, false, 180000),
 };
 
