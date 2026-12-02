@@ -9,10 +9,10 @@ import { api } from '../api';
 import { useApp } from '../context/AppContext';
 
 const TABS = [
-  { id: 'extract',   label: '1. PDF Ingestion & Extraction',         icon: FileText },
-  { id: 'vector',    label: '2. RAG Vector Store Inspector',         icon: Database },
-  { id: 'tuner',     label: '3. Retrieval & Teacher Prompt Tuner',   icon: Sliders },
-  { id: 'split',     label: '4. Live Split-Screen Demo',             icon: SplitSquareHorizontal },
+  { id: 'extract', label: '1. PDF Ingestion & Extraction', icon: FileText },
+  { id: 'vector', label: '2. RAG Vector Store Inspector', icon: Database },
+  { id: 'tuner', label: '3. Retrieval & Teacher Prompt Tuner', icon: Sliders },
+  { id: 'split', label: '4. Live Split-Screen Demo', icon: SplitSquareHorizontal },
 ];
 
 const DEFAULT_TEACHER_SYSTEM_PROMPT = `You are a warm, encouraging, and highly effective science teacher teaching Class 10 NCERT Science.
@@ -39,7 +39,7 @@ export default function RagPipelineDemo({ onBack }) {
           setCustomPrompt(prev => (!prev || prev === DEFAULT_TEACHER_SYSTEM_PROMPT ? res.default_system_prompt : prev));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   return (
@@ -79,11 +79,10 @@ export default function RagPipelineDemo({ onBack }) {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all ${
-                active
-                  ? 'bg-forest dark:bg-[#9BB99A] text-cream-100 dark:text-[#171C19] shadow-sm'
-                  : 'bg-cream-100 dark:bg-[#252F29] text-warm-grey dark:text-[#8E9B90] border border-cream-400 dark:border-[#3B473E] hover:text-forest dark:hover:text-[#F1F3EE]'
-              }`}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all ${active
+                ? 'bg-forest dark:bg-[#9BB99A] text-cream-100 dark:text-[#171C19] shadow-sm'
+                : 'bg-cream-100 dark:bg-[#252F29] text-warm-grey dark:text-[#8E9B90] border border-cream-400 dark:border-[#3B473E] hover:text-forest dark:hover:text-[#F1F3EE]'
+                }`}
             >
               <Icon size={14} />
               <span>{tab.label}</span>
@@ -313,9 +312,8 @@ function TabPdfExtraction({ availablePdfs, onCommitted }) {
                   ))}
                 </select>
                 {activePage && (
-                  <span className={`badge text-[10px] ${
-                    activePage.status === 'PASS' ? 'badge-green' : activePage.status === 'WARNING' ? 'badge-amber' : 'badge-red'
-                  }`}>
+                  <span className={`badge text-[10px] ${activePage.status === 'PASS' ? 'badge-green' : activePage.status === 'WARNING' ? 'badge-amber' : 'badge-red'
+                    }`}>
                     {activePage.status}
                   </span>
                 )}
@@ -327,11 +325,10 @@ function TabPdfExtraction({ availablePdfs, onCommitted }) {
                     key={m}
                     type="button"
                     onClick={() => setViewMode(m)}
-                    className={`px-2.5 py-1 rounded-md font-medium capitalize transition-colors ${
-                      viewMode === m
-                        ? 'bg-forest dark:bg-[#9BB99A] text-cream-100 dark:text-[#171C19]'
-                        : 'text-warm-grey dark:text-[#8E9B90] hover:text-forest dark:hover:text-[#F1F3EE]'
-                    }`}
+                    className={`px-2.5 py-1 rounded-md font-medium capitalize transition-colors ${viewMode === m
+                      ? 'bg-forest dark:bg-[#9BB99A] text-cream-100 dark:text-[#171C19]'
+                      : 'text-warm-grey dark:text-[#8E9B90] hover:text-forest dark:hover:text-[#F1F3EE]'
+                      }`}
                   >
                     {m === 'split' ? 'Side-by-Side' : m === 'raw' ? 'Raw Text' : 'Cleaned Text'}
                   </button>
@@ -878,13 +875,12 @@ function TabLiveSplitDemo({ systemPrompt, modelName }) {
                 className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-[85%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed whitespace-pre-wrap ${
-                    m.role === 'user'
-                      ? 'bg-forest dark:bg-[#303B33] text-cream-100 dark:text-[#F1F3EE] rounded-tr-sm'
-                      : m.error
-                        ? 'bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
-                        : 'bg-cream-200/80 dark:bg-[#1E2520] border border-cream-400 dark:border-[#3B473E] text-forest dark:text-[#F1F3EE] rounded-tl-sm cursor-pointer'
-                  }`}
+                  className={`max-w-[85%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed whitespace-pre-wrap ${m.role === 'user'
+                    ? 'bg-forest dark:bg-[#303B33] text-cream-100 dark:text-[#F1F3EE] rounded-tr-sm'
+                    : m.error
+                      ? 'bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
+                      : 'bg-cream-200/80 dark:bg-[#1E2520] border border-cream-400 dark:border-[#3B473E] text-forest dark:text-[#F1F3EE] rounded-tl-sm cursor-pointer'
+                    }`}
                 >
                   {m.content}
                 </div>
@@ -955,13 +951,12 @@ function TabLiveSplitDemo({ systemPrompt, modelName }) {
                   <span className="text-[11px] font-bold uppercase tracking-wider text-warm-grey dark:text-[#8E9B90]">
                     Knowledge Source Classification
                   </span>
-                  <span className={`badge text-[10px] ${
-                    grounding?.mode?.includes('NCERT Textbook')
-                      ? 'badge-green'
-                      : grounding?.mode?.includes('Hybrid')
-                        ? 'badge-amber'
-                        : 'badge-sage'
-                  }`}>
+                  <span className={`badge text-[10px] ${grounding?.mode?.includes('NCERT Textbook')
+                    ? 'badge-green'
+                    : grounding?.mode?.includes('Hybrid')
+                      ? 'badge-amber'
+                      : 'badge-sage'
+                    }`}>
                     <Compass size={11} />
                     {grounding?.mode}
                   </span>
