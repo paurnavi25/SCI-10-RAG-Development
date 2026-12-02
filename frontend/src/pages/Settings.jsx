@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import {
   Cpu, Database, Search, Server, Sparkles, RefreshCw,
-  CheckCircle2, AlertCircle, XCircle, Sun, Moon
+  CheckCircle2, AlertCircle, XCircle, Sun, Moon, Layers
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import RagPipelineDemo from '../components/RagPipelineDemo';
 
 function StatusBadge({ ok, warn, label }) {
   const cls = ok ? 'badge-green' : warn ? 'badge-amber' : 'badge-red';
@@ -18,10 +19,15 @@ function StatusBadge({ ok, warn, label }) {
 export default function Settings() {
   const { status, refreshStatus, topK, contextWindow, theme, setTheme } = useApp();
   const [checking, setChecking] = useState(false);
+  const [showPipelineDemo, setShowPipelineDemo] = useState(false);
 
   useEffect(() => {
     refreshStatus(true);
   }, [refreshStatus]);
+
+  if (showPipelineDemo) {
+    return <RagPipelineDemo onBack={() => setShowPipelineDemo(false)} />;
+  }
 
   const handleCheckHealth = async () => {
     setChecking(true);
@@ -46,14 +52,24 @@ export default function Settings() {
             Read-only system diagnostics managed by the Science AI Tutor backend.
           </p>
         </div>
-        <button
-          onClick={handleCheckHealth}
-          disabled={checking}
-          className="btn-secondary text-xs inline-flex items-center gap-1.5"
-        >
-          <RefreshCw size={13} className={checking ? 'animate-spin' : ''} />
-          {checking ? 'Verifying...' : 'Verify Health'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowPipelineDemo(true)}
+            className="btn-primary text-xs inline-flex items-center gap-1.5"
+          >
+            <Layers size={13} />
+            Open RAG Pipeline Demo & Inspector
+          </button>
+          <button
+            onClick={handleCheckHealth}
+            disabled={checking}
+            className="btn-secondary text-xs inline-flex items-center gap-1.5"
+          >
+            <RefreshCw size={13} className={checking ? 'animate-spin' : ''} />
+            {checking ? 'Verifying...' : 'Verify Health'}
+          </button>
+        </div>
       </div>
 
       {/* Theme Selector Card */}

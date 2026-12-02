@@ -40,7 +40,8 @@ export default function TextExtraction() {
       const fd = new FormData();
       fd.append('local_filename', filename);
       fd.append('chapter_number', selectedChapter);
-      const data = await api.uploadPDF(fd);
+      fd.append('commit', 'false');
+      const data = await api.pipelineExtractPreview(fd);
       setPages(data.page_extractions || []);
       setQuality(data.quality_report || {});
       setInfo(data);

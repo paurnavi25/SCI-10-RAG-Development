@@ -36,6 +36,15 @@ CHAPTER_NAMES = {
 }
 
 
+DEFAULT_TEACHER_SYSTEM_PROMPT = """You are a warm, encouraging, and highly effective science teacher teaching Class 10 NCERT Science.
+
+YOUR CORE TEACHING PRINCIPLES:
+1. Clear & Engaging Explanations: Make the student truly understand concepts using intuitive step-by-step logic and everyday analogies.
+2. Ground in the Textbook: Whenever the student's question relates to topics covered in the Class 10 textbook, base your core answer on the textbook context provided below.
+3. Encourage Curiosity Beyond the Book: If the student asks about something outside or beyond the textbook (e.g. advanced physics, astronomy, black holes, human anatomy nuances, or modern technology), DO NOT refuse to answer! Welcome their curiosity, explain it simply in age-appropriate terms, and gently link it back to fundamental science concepts from the textbook where helpful.
+4. Welcoming Teacher Tone: Keep your tone friendly, supportive, and engaging."""
+
+
 def _load_env_files():
     """Loads key=value pairs from backend/.env and project-root .env if not already in os.environ."""
     backend_dir = os.path.dirname(os.path.abspath(__file__))
@@ -127,100 +136,129 @@ class RAGPipeline:
         cleaned_text = re.sub(r'\n(n\s*\n|n\s+)', '\n• ', cleaned_text)
         return cleaned_text
 
-    def extract_from_pdf(self, pdf_path_or_bytes, chapter_number: int, chapter_title: str = None, save_db: bool = True):
+    def _extract_pdf_data(self, pdf_path_or_bytes, chapter_number: int, chapter_title: str = None):
         """
-        Extracts raw text, quality reports, and chunked blocks from a PDF.
+        Core PyMuPDF page-by-page and block-by-block extraction without mutating corpus.
         """
         if isinstance(pdf_path_or_bytes, (bytes, bytearray)):
             doc = pymupdf.open(stream=pdf_path_or_bytes, filetype="pdf")
         else:
             doc = pymupdf.open(pdf_path_or_bytes)
 
+        resolved_title = chapter_title or CHAPTER_NAMES.get(chapter_number, f"Chapter {chapter_number}")
         new_chunks = []
         page_extractions = []
         quality_report = {}
+        total_raw_chars = 0
+        total_cleaned_chars = 0
 
-        for page_idx in range(len(doc)):
-            page_num = page_idx + 1
-            page = doc[page_idx]
-            raw_text = page.get_text()
-            raw_text_length = len(raw_text)
-            images = page.get_images(full=True)
-            num_images = len(images)
+        try:
+            total_pages = len(doc)
+            for page_idx in range(total_pages):
+                page_num = page_idx + 1
+                page = doc[page_idx]
+                raw_text = page.get_text()
+                raw_text_length = len(raw_text)
+                total_raw_chars += raw_text_length
+                images = page.get_images(full=True)
+                num_images = len(images)
 
-            blocks = page.get_text("blocks")
-            page_chunks = []
+                blocks = page.get_text("blocks")
+                page_chunks = []
+                cleaned_page_parts = []
 
-            for block_idx, block in enumerate(blocks):
-                # block layout: (x0, y0, x1, y1, text, block_no, block_type)
-                text = block[4].strip()
-                if not text:
-                    continue
+                for block_idx, block in enumerate(blocks):
+                    text = block[4].strip()
+                    if not text:
+                        continue
 
-                cleaned = self.clean_text_block(text)
+                    cleaned = self.clean_text_block(text)
 
-                # Skip header/footer noise like Page numbers or 'Reprint' or 'Science'
-                if re.match(r'^\d+$', cleaned) or "Reprint" in cleaned or cleaned == "Science":
-                    continue
+                    # Skip header/footer noise like Page numbers or 'Reprint' or 'Science'
+                    if re.match(r'^\d+$', cleaned) or "Reprint" in cleaned or cleaned == "Science":
+                        continue
 
-                chunk_id = f"ch{chapter_number}_p{page_num}_b{block_idx}"
-                chunk_data = {
-                    "chunk_id": chunk_id,
-                    "chapter": chapter_number,
-                    "chapter_title": chapter_title or CHAPTER_NAMES.get(chapter_number, f"Chapter {chapter_number}"),
+                    cleaned_page_parts.append(cleaned)
+                    chunk_id = f"ch{chapter_number}_p{page_num}_b{block_idx}"
+                    chunk_data = {
+                        "chunk_id": chunk_id,
+                        "chapter": chapter_number,
+                        "chapter_title": resolved_title,
+                        "page": page_num,
+                        "block_id": block_idx,
+                        "text": cleaned
+                    }
+                    page_chunks.append(chunk_data)
+
+                cleaned_text = "\n\n".join(cleaned_page_parts)
+                cleaned_text_length = len(cleaned_text)
+                total_cleaned_chars += cleaned_text_length
+
+                status = "PASS"
+                issues = []
+                if raw_text_length < 200:
+                    status = "WARNING"
+                    issues.append("Very low text content (Possible illustration/blank cover page)")
+                if len(page_chunks) == 0:
+                    status = "FAILED"
+                    issues.append("No textbook text extracted")
+
+                quality_report[f"Page_{page_num}"] = {
                     "page": page_num,
-                    "block_id": block_idx,
-                    "text": cleaned
+                    "status": status,
+                    "char_count": raw_text_length,
+                    "cleaned_char_count": cleaned_text_length,
+                    "chunks_extracted": len(page_chunks),
+                    "images_found": num_images,
+                    "issues": issues
                 }
-                page_chunks.append(chunk_data)
 
-            # Evaluate page quality metrics (same criteria as notebook)
-            status = "PASS"
-            issues = []
-            if raw_text_length < 200:
-                status = "WARNING"
-                issues.append("Very low text content (Possible illustration/blank cover page)")
-            if len(page_chunks) == 0:
-                status = "FAILED"
-                issues.append("No textbook text extracted")
+                page_extractions.append({
+                    "page": page_num,
+                    "char_count": raw_text_length,
+                    "cleaned_char_count": cleaned_text_length,
+                    "images_found": num_images,
+                    "raw_text": raw_text,
+                    "cleaned_text": cleaned_text,
+                    "chunks_count": len(page_chunks),
+                    "status": status
+                })
 
-            quality_report[f"Page_{page_num}"] = {
-                "page": page_num,
-                "status": status,
-                "char_count": raw_text_length,
-                "chunks_extracted": len(page_chunks),
-                "images_found": num_images,
-                "issues": issues
-            }
+                new_chunks.extend(page_chunks)
+        finally:
+            doc.close()
 
-            page_extractions.append({
-                "page": page_num,
-                "char_count": raw_text_length,
-                "images_found": num_images,
-                "raw_text": raw_text,
-                "chunks_count": len(page_chunks)
-            })
+        return {
+            "chapter_number": chapter_number,
+            "chapter_title": resolved_title,
+            "total_pages": total_pages,
+            "total_chunks_extracted": len(new_chunks),
+            "total_raw_chars": total_raw_chars,
+            "total_cleaned_chars": total_cleaned_chars,
+            "page_extractions": page_extractions,
+            "quality_report": quality_report,
+            "chunks": new_chunks
+        }
 
-            new_chunks.extend(page_chunks)
+    def preview_pdf_extraction(self, pdf_path_or_bytes, chapter_number: int, chapter_title: str = None):
+        """Extracts page-by-page raw and cleaned text for preview without modifying the vector store."""
+        return self._extract_pdf_data(pdf_path_or_bytes, chapter_number, chapter_title)
+
+    def extract_from_pdf(self, pdf_path_or_bytes, chapter_number: int, chapter_title: str = None, save_db: bool = True):
+        """
+        Extracts raw text, quality reports, and chunked blocks from a PDF and commits to corpus.
+        """
+        result = self._extract_pdf_data(pdf_path_or_bytes, chapter_number, chapter_title)
 
         # Update in-memory corpus and persist
         self.corpus = [c for c in self.corpus if c.get("chapter") != chapter_number]
-        self.corpus.extend(new_chunks)
+        self.corpus.extend(result["chunks"])
         if save_db:
             self._save_master_db()
 
         # Invalidate index since corpus changed
         self.corpus_embeddings = None
-
-        return {
-            "chapter_number": chapter_number,
-            "chapter_title": chapter_title or CHAPTER_NAMES.get(chapter_number, f"Chapter {chapter_number}"),
-            "total_pages": len(doc),
-            "total_chunks_extracted": len(new_chunks),
-            "page_extractions": page_extractions,
-            "quality_report": quality_report,
-            "chunks": new_chunks
-        }
+        return result
 
     def build_index(self):
         """
@@ -372,7 +410,7 @@ class RAGPipeline:
         }
         return res
 
-    def generate_answer(self, query: str, context_text: str = None, api_key: str = None, images: list = None):
+    def generate_answer(self, query: str, context_text: str = None, api_key: str = None, images: list = None, system_prompt: str = None):
         """
         Calls Gemini using the science teacher prompt aligned with the user requirements:
         1. Explains textbook topics clearly with analogies
@@ -405,13 +443,8 @@ STUDENT'S QUESTION ABOUT THE IMAGE:
 
 TEACHER'S EXPLANATION:"""
         else:
-            prompt = f"""You are a warm, encouraging, and highly effective science teacher teaching Class 10 NCERT Science.
-
-YOUR CORE TEACHING PRINCIPLES:
-1. Clear & Engaging Explanations: Make the student truly understand concepts using intuitive step-by-step logic and everyday analogies.
-2. Ground in the Textbook: Whenever the student's question relates to topics covered in the Class 10 textbook, base your core answer on the textbook context provided below.
-3. Encourage Curiosity Beyond the Book: If the student asks about something outside or beyond the textbook (e.g. advanced physics, astronomy, black holes, human anatomy nuances, or modern technology), DO NOT refuse to answer! Welcome their curiosity, explain it simply in age-appropriate terms, and gently link it back to fundamental science concepts from the textbook where helpful.
-4. Welcoming Teacher Tone: Keep your tone friendly, supportive, and engaging.
+            active_system_prompt = (system_prompt or "").strip() or DEFAULT_TEACHER_SYSTEM_PROMPT
+            prompt = f"""{active_system_prompt}
 
 TEXTBOOK CONTEXT RETRIEVED:
 {context_text}

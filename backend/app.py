@@ -10,9 +10,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 try:
-    from backend.rag_pipeline import RAGPipeline, CHAPTER_NAMES
+    from backend.rag_pipeline import RAGPipeline, CHAPTER_NAMES, DEFAULT_TEACHER_SYSTEM_PROMPT
 except ImportError:
-    from rag_pipeline import RAGPipeline, CHAPTER_NAMES
+    from rag_pipeline import RAGPipeline, CHAPTER_NAMES, DEFAULT_TEACHER_SYSTEM_PROMPT
 
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BACKEND_DIR)
@@ -54,6 +54,13 @@ class ChatRequest(BaseModel):
 class BatchLocalIngestRequest(BaseModel):
     filenames: Optional[List[str]] = None
     ingest_all: bool = False
+
+
+class PipelineTraceRequest(BaseModel):
+    query: str
+    system_prompt: Optional[str] = None
+    top_k: int = 3
+    context_window: int = 2
 
 
 def find_local_chapter_files():
@@ -418,6 +425,248 @@ async def chat_with_image(
             "size_bytes": len(content)
         }
     }
+
+
+# ==============================================================================
+# RAG PIPELINE DEMO & INSPECTOR ENDPOINTS
+# ==============================================================================
+
+def _resolve_local_pdf_path(local_filename: str) -> Optional[str]:
+    candidate_paths = [
+        local_filename,
+        os.path.join(PDFS_DIR, local_filename),
+        os.path.join(DATA_DIR, local_filename),
+        os.path.join(ROOT_DIR, local_filename),
+    ]
+    return next((p for p in candidate_paths if os.path.exists(p)), None)
+
+
+@app.post("/api/pipeline/extract-preview")
+async def pipeline_extract_preview(
+    file: Optional[UploadFile] = File(None),
+    local_filename: Optional[str] = Form(None),
+    chapter_number: Optional[int] = Form(None),
+    chapter_title: Optional[str] = Form(None),
+    commit: bool = Form(False)
+):
+    """
+    Extracts text page-by-page from an uploaded or existing local PDF.
+    Returns raw extracted text, cleaned text, page count, and character stats.
+    If commit=True, also commits chunks to the vector store and rebuilds the index.
+    """
+    try:
+        if file is not None and file.filename:
+            ch_num = chapter_number or pipeline.parse_chapter_info(file.filename)[0]
+            title = chapter_title or pipeline.parse_chapter_info(file.filename)[1]
+            content = await file.read()
+            if not content:
+                raise HTTPException(status_code=400, detail="Uploaded PDF file is empty.")
+            source_name = file.filename
+            source_input = content
+        elif local_filename:
+            target_path = _resolve_local_pdf_path(local_filename)
+            if not target_path:
+                raise HTTPException(status_code=404, detail=f"Local PDF '{local_filename}' not found.")
+            ch_num = chapter_number or pipeline.parse_chapter_info(target_path)[0]
+            title = chapter_title or pipeline.parse_chapter_info(target_path)[1]
+            source_name = os.path.basename(target_path)
+            source_input = target_path
+        else:
+            raise HTTPException(status_code=400, detail="Provide either an uploaded PDF file or a local_filename.")
+
+        if commit:
+            extraction = pipeline.extract_from_pdf(source_input, chapter_number=ch_num, chapter_title=title, save_db=True)
+            index_stats = pipeline.build_index()
+        else:
+            extraction = pipeline.preview_pdf_extraction(source_input, chapter_number=ch_num, chapter_title=title)
+            index_stats = None
+
+        return {
+            "success": True,
+            "committed": commit,
+            "source_name": source_name,
+            "chapter_number": extraction["chapter_number"],
+            "chapter_title": extraction["chapter_title"],
+            "total_pages": extraction["total_pages"],
+            "total_chunks_extracted": extraction["total_chunks_extracted"],
+            "total_raw_chars": extraction["total_raw_chars"],
+            "total_cleaned_chars": extraction["total_cleaned_chars"],
+            "total_master_chunks": len(pipeline.corpus),
+            "page_extractions": extraction["page_extractions"],
+            "quality_report": extraction["quality_report"],
+            "chunks_preview": extraction["chunks"][:25],
+            "index_stats": index_stats
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"PDF extraction failed: {str(e)}")
+
+
+@app.get("/api/pipeline/chunks")
+def pipeline_get_chunks(
+    chapter: Optional[int] = Query(None),
+    search: Optional[str] = Query(None),
+    limit: int = Query(25, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    ensure_vectors: bool = Query(True)
+):
+    """
+    Queries the live vector store and returns paginated chunks with real metadata,
+    character/token counts, and actual embedding vector previews + dimensions.
+    """
+    if ensure_vectors and pipeline.corpus and pipeline.corpus_embeddings is None:
+        pipeline.ensure_index_ready()
+
+    has_vectors = pipeline.corpus_embeddings is not None
+    dims = int(pipeline.corpus_embeddings.shape[1]) if has_vectors else 384
+
+    # Real corpus-wide stats
+    char_lengths = [len(c.get("text", "")) for c in pipeline.corpus]
+    chapter_counts = {}
+    for c in pipeline.corpus:
+        ch = c.get("chapter", 0)
+        chapter_counts[ch] = chapter_counts.get(ch, 0) + 1
+
+    # Filter while preserving original corpus index so we can slice exact vector embeddings
+    indexed_items = []
+    search_lower = search.strip().lower() if search else None
+    for idx, c in enumerate(pipeline.corpus):
+        if chapter is not None and c.get("chapter") != chapter:
+            continue
+        if search_lower:
+            text_l = c.get("text", "").lower()
+            id_l = c.get("chunk_id", "").lower()
+            title_l = c.get("chapter_title", "").lower()
+            if search_lower not in text_l and search_lower not in id_l and search_lower not in title_l:
+                continue
+        indexed_items.append((idx, c))
+
+    total_matched = len(indexed_items)
+    page_slice = indexed_items[offset: offset + limit]
+
+    enriched_chunks = []
+    for orig_idx, chunk in page_slice:
+        text = chunk.get("text", "")
+        vector_preview = []
+        vector_norm = None
+        if has_vectors and orig_idx < len(pipeline.corpus_embeddings):
+            vec = pipeline.corpus_embeddings[orig_idx].cpu().numpy()
+            vector_preview = [round(float(v), 5) for v in vec[:10]]
+            vector_norm = round(float((vec ** 2).sum() ** 0.5), 4)
+
+        enriched_chunks.append({
+            "corpus_index": orig_idx,
+            "chunk_id": chunk.get("chunk_id"),
+            "chapter": chunk.get("chapter"),
+            "chapter_title": chunk.get("chapter_title", f"Chapter {chunk.get('chapter', 1)}"),
+            "page": chunk.get("page"),
+            "block_id": chunk.get("block_id"),
+            "text": text,
+            "char_count": len(text),
+            "token_count": len(text.split()),
+            "embedding_dimensions": dims,
+            "embedding_preview": vector_preview,
+            "vector_norm": vector_norm
+        })
+
+    return {
+        "total_stored_chunks": len(pipeline.corpus),
+        "total_matched": total_matched,
+        "offset": offset,
+        "limit": limit,
+        "vector_store": {
+            "type": "In-Memory Cosine Similarity Index",
+            "embedding_model": pipeline.embedding_model_name,
+            "dimensions": dims,
+            "indexed": has_vectors,
+            "chunking_strategy": "PyMuPDF Layout Blocks (Drop-shadow deduplication)",
+            "overlap": "0 chars (Adjacent chunks linked via ±2 sliding window)",
+            "min_chunk_chars": min(char_lengths) if char_lengths else 0,
+            "avg_chunk_chars": round(sum(char_lengths) / len(char_lengths)) if char_lengths else 0,
+            "max_chunk_chars": max(char_lengths) if char_lengths else 0,
+            "chapter_counts": chapter_counts
+        },
+        "default_system_prompt": DEFAULT_TEACHER_SYSTEM_PROMPT,
+        "chunks": enriched_chunks
+    }
+
+
+@app.post("/api/pipeline/trace")
+def pipeline_trace(req: PipelineTraceRequest):
+    """
+    Runs real embedding + cosine similarity search against the vector store,
+    builds the exact prompt for gemini-3.5-flash-lite using either the default or custom system_prompt,
+    executes the LLM call, and returns full under-the-hood trace telemetry.
+    """
+    if not req.query or not req.query.strip():
+        raise HTTPException(status_code=400, detail="Query cannot be empty.")
+    if not pipeline.corpus:
+        raise HTTPException(status_code=400, detail="Vector store is empty. Please ingest a PDF first.")
+
+    import time
+    t0 = time.time()
+    try:
+        t_ret0 = time.time()
+        retrieval_res = pipeline.retrieve(
+            query=req.query.strip(),
+            top_k=req.top_k,
+            context_window=req.context_window
+        )
+        retrieval_ms = round((time.time() - t_ret0) * 1000, 1)
+
+        context_text = retrieval_res["expanded_context"]
+        system_prompt_used = (req.system_prompt or "").strip() or DEFAULT_TEACHER_SYSTEM_PROMPT
+
+        t_llm0 = time.time()
+        llm_res = pipeline.generate_answer(
+            query=req.query.strip(),
+            context_text=context_text,
+            system_prompt=system_prompt_used
+        )
+        llm_ms = round((time.time() - t_llm0) * 1000, 1)
+        total_ms = round((time.time() - t0) * 1000, 1)
+
+        top_results = retrieval_res.get("top_results", [])
+        scores = [r["score"] for r in top_results]
+        max_score = max(scores) if scores else 0.0
+        avg_score = round(sum(scores) / len(scores), 4) if scores else 0.0
+
+        if max_score >= 0.45:
+            grounding_mode = "NCERT Textbook Grounded"
+        elif max_score >= 0.25:
+            grounding_mode = "Hybrid (NCERT + Supplementary Science)"
+        else:
+            grounding_mode = "Supplementary Outside Knowledge"
+
+        retrieved_chapters = sorted({r["chapter"] for r in top_results if r.get("chapter") is not None})
+
+        return {
+            "success": True,
+            "query": req.query.strip(),
+            "model": llm_res.get("model") or pipeline.llm_model,
+            "default_system_prompt": DEFAULT_TEACHER_SYSTEM_PROMPT,
+            "system_prompt_used": system_prompt_used,
+            "injected_context": context_text,
+            "full_prompt": llm_res.get("prompt", ""),
+            "retrieval": retrieval_res,
+            "llm": llm_res,
+            "grounding_analysis": {
+                "mode": grounding_mode,
+                "max_similarity_score": round(max_score, 4),
+                "avg_similarity_score": avg_score,
+                "retrieved_chapters": retrieved_chapters,
+                "top_k": req.top_k,
+                "context_window": req.context_window
+            },
+            "timings_ms": {
+                "retrieval_ms": retrieval_ms,
+                "llm_ms": llm_ms,
+                "total_ms": total_ms
+            }
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Pipeline trace failed: {str(e)}")
 
 
 # Serve React production build from frontend/dist (mounted at root AFTER all /api routes)

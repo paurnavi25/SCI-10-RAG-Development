@@ -39,12 +39,12 @@ async function request(method, path, body = null, isForm = false, timeoutMs = 45
 export const api = {
   // Status
   status:       (verifyGemini = false) => request('GET', verifyGemini ? '/api/status?verify_gemini=true' : '/api/status'),
-  buildIndex:   ()        => request('POST', '/api/build-index'),
+  buildIndex:   ()        => request('POST', '/api/build-index', null, false, 300000),
 
   // Upload
-  uploadPDF:    (formData)        => request('POST', '/api/upload-pdf', formData, true),
-  uploadBatch:  (formData)        => request('POST', '/api/upload-batch-pdfs', formData, true),
-  batchLocal:   (body)            => request('POST', '/api/batch-local-ingest', body),
+  uploadPDF:    (formData)        => request('POST', '/api/upload-pdf', formData, true, 300000),
+  uploadBatch:  (formData)        => request('POST', '/api/upload-batch-pdfs', formData, true, 300000),
+  batchLocal:   (body)            => request('POST', '/api/batch-local-ingest', body, false, 300000),
 
   // Data exploration
   chunks:       (params = {}) => {
@@ -65,5 +65,18 @@ export const api = {
 
   // Logs
   logs:         ()        => request('GET',  '/api/logs'),
+
+  // RAG Pipeline Demo & Inspector
+  pipelineExtractPreview: (formData) => request('POST', '/api/pipeline/extract-preview', formData, true, 90000),
+  pipelineChunks: (params = {}) => {
+    const q = new URLSearchParams();
+    if (params.chapter != null && params.chapter !== '') q.set('chapter', params.chapter);
+    if (params.search)  q.set('search',  params.search);
+    if (params.limit)   q.set('limit',   params.limit);
+    if (params.offset != null) q.set('offset', params.offset);
+    if (params.ensure_vectors !== undefined) q.set('ensure_vectors', params.ensure_vectors);
+    return request('GET', `/api/pipeline/chunks?${q}`);
+  },
+  pipelineTrace: (body) => request('POST', '/api/pipeline/trace', body, false, 60000),
 };
 

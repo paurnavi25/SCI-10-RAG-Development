@@ -85,16 +85,18 @@ function loadInitialConversations() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map(conv => ({
-          ...conv,
-          messages: sanitizeMessages(conv.messages),
-        }));
+        return parsed
+          .filter(conv => Array.isArray(conv.messages) && conv.messages.length > 0)
+          .map(conv => ({
+            ...conv,
+            messages: sanitizeMessages(conv.messages),
+          }));
       }
     }
   } catch {
     // Ignore malformed localStorage
   }
-  return [createConversationObject(null)];
+  return [];
 }
 
 export function AppProvider({ children }) {
@@ -125,29 +127,15 @@ export function AppProvider({ children }) {
   }, []);
 
   // Tutor / UX state
-  const [conversations, setConversations] = useState(() => {
-    const loaded = loadInitialConversations();
-    // Ensure there is always at least one conversation
-    return loaded && loaded.length > 0 ? loaded : [createConversationObject(null)];
-  });
+  const [conversations, setConversations] = useState(() => loadInitialConversations());
 
-  const [activeConversationId, setActiveConversationId] = useState(() => {
-    const loaded = loadInitialConversations();
-    return loaded && loaded.length > 0 ? loaded[0].id : null;
-  });
+  // Always start on the Welcome screen (no conversation auto-selected on load/reload)
+  const [activeConversationId, setActiveConversationId] = useState(null);
 
-  // Ensure activeConversationId always points to a valid conversation
+  // If the active conversation was deleted, reset back to null (Welcome screen)
   useEffect(() => {
-    if (!activeConversationId && conversations.length > 0) {
-      setActiveConversationId(conversations[0].id);
-    } else if (activeConversationId && !conversations.some(c => c.id === activeConversationId)) {
-      if (conversations.length > 0) {
-        setActiveConversationId(conversations[0].id);
-      } else {
-        const fresh = createConversationObject(null);
-        setConversations([fresh]);
-        setActiveConversationId(fresh.id);
-      }
+    if (activeConversationId && !conversations.some(c => c.id === activeConversationId)) {
+      setActiveConversationId(null);
     }
   }, [conversations, activeConversationId]);
   const [selectedChapter, setSelectedChapter]           = useState(null);
@@ -177,20 +165,16 @@ export function AppProvider({ children }) {
   }, [conversations]);
 
   const activeConversation = useMemo(() => {
-    if (!conversations || conversations.length === 0) return null;
-    return conversations.find(c => c.id === activeConversationId) || conversations[0] || null;
+    if (!activeConversationId || !conversations || conversations.length === 0) return null;
+    return conversations.find(c => c.id === activeConversationId) || null;
   }, [conversations, activeConversationId]);
 
   const ensureActiveConversationId = useCallback(() => {
     if (activeConversationId && conversations.some(c => c.id === activeConversationId)) {
       return activeConversationId;
     }
-    if (conversations.length > 0) {
-      setActiveConversationId(conversations[0].id);
-      return conversations[0].id;
-    }
     const fresh = createConversationObject(null);
-    setConversations([fresh]);
+    setConversations(prev => [fresh, ...prev]);
     setActiveConversationId(fresh.id);
     return fresh.id;
   }, [activeConversationId, conversations]);
@@ -230,14 +214,13 @@ export function AppProvider({ children }) {
   }, [status]);
 
   const createNewChat = useCallback((chapter = null) => {
-    const next = createConversationObject(chapter);
-    setConversations(prev => [next, ...prev]);
-    setActiveConversationId(next.id);
+    // Reset to the Welcome screen without creating an empty sidebar entry until first message
+    setActiveConversationId(null);
     if (chapter !== undefined) {
       setSelectedChapter(chapter);
     }
     setCurrentPage('chat');
-    return next.id;
+    return null;
   }, []);
 
   const selectConversation = useCallback((id) => {
@@ -250,18 +233,10 @@ export function AppProvider({ children }) {
   }, [conversations]);
 
   const deleteConversation = useCallback((id) => {
-    setConversations(prev => {
-      const filtered = prev.filter(c => c.id !== id);
-      if (filtered.length === 0) {
-        const fresh = createConversationObject(null);
-        setActiveConversationId(fresh.id);
-        return [fresh];
-      }
-      if (id === activeConversationId) {
-        setActiveConversationId(filtered[0].id);
-      }
-      return filtered;
-    });
+    setConversations(prev => prev.filter(c => c.id !== id));
+    if (id === activeConversationId) {
+      setActiveConversationId(null);
+    }
   }, [activeConversationId]);
 
   const updateConversationMessages = useCallback((convId, updater) => {

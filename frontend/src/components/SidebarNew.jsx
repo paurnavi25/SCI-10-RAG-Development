@@ -191,7 +191,7 @@ export default function SidebarNew({ collapsed, setCollapsed, mobileOpen, setMob
             {filteredConversations.length === 0 ? (
               !collapsed && (
                 <p className="px-2 py-1.5 text-[11px] text-warm-beige dark:text-[#6C7B70] italic">
-                  No matching chats
+                  {searchQuery.trim() ? 'No matching chats' : 'No chat history yet'}
                 </p>
               )
             ) : (
@@ -263,27 +263,29 @@ export default function SidebarNew({ collapsed, setCollapsed, mobileOpen, setMob
                         </div>
                       ) : (
                         <>
-                          <span className="flex-1 truncate">{conv.title}</span>
-                          <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
+                          <span className="flex-1 min-w-0 truncate">{conv.title}</span>
+                          <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-0.5 flex-shrink-0 transition-opacity">
                             <button
+                              type="button"
                               onClick={e => startRename(e, conv)}
-                              className="p-0.5 text-warm-grey dark:text-[#8E9B90] hover:text-forest dark:hover:text-[#F1F3EE]"
+                              className="p-1 rounded text-warm-grey dark:text-[#8E9B90] hover:text-forest dark:hover:text-[#F1F3EE] hover:bg-cream-300/70 dark:hover:bg-[#303B33] transition-colors"
                               title="Rename conversation"
+                              aria-label="Rename conversation"
                             >
                               <Pencil size={11} />
                             </button>
-                            {conversations.length > 1 && (
-                              <button
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  setDeletingId(conv.id);
-                                }}
-                                className="p-0.5 text-warm-grey dark:text-[#8E9B90] hover:text-red-600 dark:hover:text-red-400"
-                                title="Delete conversation"
-                              >
-                                <Trash2 size={11} />
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                setDeletingId(conv.id);
+                              }}
+                              className="p-1 rounded text-warm-grey dark:text-[#8E9B90] hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                              title="Delete conversation"
+                              aria-label="Delete conversation"
+                            >
+                              <Trash2 size={12} />
+                            </button>
                           </div>
                         </>
                       )
